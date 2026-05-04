@@ -1,0 +1,5 @@
+# Normalize line endings
+* text=auto
+
+# Shell scripts must use LF on all platforms
+scripts/*.sh text eol=lf

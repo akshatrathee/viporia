@@ -1,0 +1,287 @@
+networks:
+  viporia-net:
+    driver: bridge
+
+volumes:
+  qdrant_data:
+  vault_data:
+  rclone_config:
+  open_webui_data:
+  uptime_kuma_data:
+
+services:
+
+  # ── INFRASTRUCTURE ──────────────────────────────────────────
+
+  qdrant:
+    image: qdrant/qdrant:latest-stable
+    container_name: viporia-qdrant
+    ports:
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - viporia-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── VIPORIA SERVICES ────────────────────────────────────────
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: services/orchestrator/Dockerfile
+    container_name: viporia-orchestrator
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  ingestion-karakeep:
+    build:
+      context: .
+      dockerfile: services/ingestion/karakeep/Dockerfile
+    container_name: viporia-karakeep
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  ingestion-youtube:
+    build:
+      context: .
+      dockerfile: services/ingestion/youtube/Dockerfile
+    container_name: viporia-youtube
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+      - ./data/whisper-models:/models
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  ingestion-pdf:
+    build:
+      context: .
+      dockerfile: services/ingestion/pdf/Dockerfile
+    container_name: viporia-pdf
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+      - ./data/pdf-inbox:/pdf-inbox
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  ingestion-url:
+    build:
+      context: .
+      dockerfile: services/ingestion/url/Dockerfile
+    container_name: viporia-url
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  processor-enricher:
+    build:
+      context: .
+      dockerfile: services/processing/enricher/Dockerfile
+    container_name: viporia-enricher
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  processor-embedder:
+    build:
+      context: .
+      dockerfile: services/processing/embedder/Dockerfile
+    container_name: viporia-embedder
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  processor-linker:
+    build:
+      context: .
+      dockerfile: services/processing/linker/Dockerfile
+    container_name: viporia-linker
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  intelligence-toc:
+    build:
+      context: .
+      dockerfile: services/intelligence/toc/Dockerfile
+    container_name: viporia-toc
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  intelligence-orphan:
+    build:
+      context: .
+      dockerfile: services/intelligence/orphan/Dockerfile
+    container_name: viporia-orphan
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  intelligence-counter:
+    build:
+      context: .
+      dockerfile: services/intelligence/counter/Dockerfile
+    container_name: viporia-counter
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  vault-writer:
+    build:
+      context: .
+      dockerfile: services/vault/Dockerfile
+    container_name: viporia-vault
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+      - rclone_config:/root/.config/rclone
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  reconciler:
+    build:
+      context: .
+      dockerfile: services/reconciler/Dockerfile
+    container_name: viporia-reconciler
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  telegram-bot:
+    build:
+      context: .
+      dockerfile: services/telegram/Dockerfile
+    container_name: viporia-telegram
+    ports:
+      - "8443:8443"
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    volumes:
+      - vault_data:/vault
+      - ./data:/data
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  query-api:
+    build:
+      context: .
+      dockerfile: services/query/Dockerfile
+    container_name: viporia-query-api
+    ports:
+      - "8000:8000"
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    env_file: .env
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  # ── QUERY INTERFACE ──────────────────────────────────────────
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: viporia-open-webui
+    depends_on:
+      - query-api
+    ports:
+      - "3000:8080"
+    environment:
+      - OPENAI_API_BASE_URL=http://viporia-query-api:8000/v1
+      - OPENAI_API_KEY=${QUERY_API_KEY:-changeme}
+    volumes:
+      - open_webui_data:/app/backend/data
+    networks:
+      - viporia-net
+    restart: unless-stopped
+
+  # ── MONITORING ───────────────────────────────────────────────
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:latest
+    container_name: viporia-uptime-kuma
+    ports:
+      - "3001:3001"
+    volumes:
+      - uptime_kuma_data:/app/data
+    networks:
+      - viporia-net
+    restart: unless-stopped
